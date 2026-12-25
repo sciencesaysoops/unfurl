@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Unfurl stretching</title>
+<meta name="claude:search" content="A stretching app for a phone with ready-made routines, a guided player that counts down each hold, a library of illustrated stretches and a routine builder. A person picks or builds a routine, follows an animated figure, and sees streaks and history on a calendar. Bold flat colour fields with a jointed cartoon figure. Also a flexibility timer, mobility app or guided stretch timer.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Free guided stretching routines that work offline.">
+<meta name="theme-color" content="#2b1238">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Unfurl">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app"></main>
+<nav id="tabs" aria-label="Main">
+<button data-a="tab" data-v="home" id="tab-home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Today</button>
+<button data-a="tab" data-v="library" id="tab-library"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><path d="M4 21l5-5 1-6 6 4 4-3M10 10l8-4"/></svg>Stretches</button>
+<button data-a="tab" data-v="progress" id="tab-progress"><svg viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4"/></svg>Progress</button>
+<button data-a="tab" data-v="settings" id="tab-settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Settings</button>
+</nav>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="data.js"></script>
+<script src="figure.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
