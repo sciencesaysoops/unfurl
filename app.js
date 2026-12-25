@@ -70,7 +70,9 @@ const PAGES = {
     return `<div class="wrap" style="padding-top:calc(var(--st) + 24px);max-width:680px"><h1 tabindex="-1">Settings</h1><section class="sec" style="gap:0">
       <label class="set"><span>Hold time<small>For each stretch, and for each side</small></span>${sel('hold', [15, 20, 30, 45, 60, 90], p.hold)}</label>
       <label class="set"><span>Time to get into position<small>The pause before each hold</small></span>${sel('gap', [3, 5, 8, 10, 15], p.gap)}</label>
-      <label class="set"><span>Sound cues<small>Chimes when a hold starts and ends. Turn off silent mode to hear them.</small></span><input type="checkbox" class="sw" id="sound" ${p.sound ? 'checked' : ''}></label>
+      <label class="set"><span>Sound cues<small>A chime at the start and end of each hold, and three beeps before it ends</small></span><input type="checkbox" class="sw" id="sound" ${p.sound ? 'checked' : ''}></label>
+      <label class="set"><span>Play in silent mode<small>May pause music from other apps. Turn this off to stretch to your own music.</small></span><input type="checkbox" class="sw" id="loud" ${p.loud ? 'checked' : ''}></label>
+      <div class="set"><span>Check the sound<small>If it is quiet, turn up the volume while it plays</small></span><button class="btn alt" data-a="test">Play</button></div>
       <label class="set"><span>Spoken cues<small>Reads out each stretch as it comes up</small></span><input type="checkbox" class="sw" id="voice" ${p.voice ? 'checked' : ''}></label></section>
       <section class="sec"><h2>Daily reminder</h2><p>In the iPhone Clock app, add an alarm, tap Repeat to choose your days, and label it Stretch.</p></section>
       <section class="sec"><h2>Backup</h2><p>Copy your history and routines as text and keep it in Notes. Paste it here to restore them or move them to another device.</p><div class="row"><button class="btn alt" data-a="copy">Copy backup</button><button class="btn alt" data-a="restore">Restore</button></div></section>
@@ -101,6 +103,7 @@ function render(moved) {
   const y = scrollY, side = app.querySelector('.chips')?.scrollLeft || 0;
   app.innerHTML = view.page ? PAGES[view.page[0]](view.page[1]) : PAGES[view.tab]();
   for (const b of document.querySelectorAll('nav button')) b.dataset.v === view.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  Figure.paintAll(app);
   if (moved) { scrollTo(0, 0); app.querySelector('h1')?.focus({ preventScroll: true }); }
   else { scrollTo(0, y); const c = app.querySelector('.chips'); if (c) c.scrollLeft = side; }
 }
@@ -115,18 +118,25 @@ function toast(text, undo) {
   toastTimer = setTimeout(() => { t.className = ''; }, 5000);
 }
 function dialog(html) { dlg.innerHTML = html; dlg.showModal(); }
+const feelLine = d => d.feel ? `<span class="dot"></span>Feel it in ${d.feel}` : '';
 
-// Sound
+// Sound. iPhones only let a page make sound after a tap, and mute it in silent mode unless the page asks for 'playback'.
+// A sound engine that has been in the background can come back silent, so each start or resume gets a new one.
 let ac;
-function unlock() { try { ac ||= new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume().catch(() => {}); } catch {} }
-function chime(notes) {
-  if (!Store.prefs.sound || !ac) return;
-  notes.forEach((f, i) => {
-    const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * .16;
-    o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.25, t + .015); g.gain.exponentialRampToValueAtTime(.001, t + 1.1);
-    o.connect(g).connect(ac.destination); o.start(t); o.stop(t + 1.2);
-  });
+function silence() { try { ac?.close().catch(() => {}); } catch {} ac = null; }
+function unlock() {
+  silence();
+  if (!Store.prefs.sound) return;
+  try { if (navigator.audioSession) navigator.audioSession.type = Store.prefs.loud ? 'playback' : 'ambient'; } catch {}
+  try { ac = new (window.AudioContext || window.webkitAudioContext)(); ac.resume().catch(() => {}); } catch {}
 }
+function tone(freq, at, dur, vol) {
+  const g = ac.createGain(), t = ac.currentTime + at;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(.001, t + dur); g.connect(ac.destination);
+  for (const [m, v] of [[1, 1], [2, .3]]) { const o = ac.createOscillator(), h = ac.createGain(); o.frequency.value = freq * m; h.gain.value = v; o.connect(h).connect(g); o.start(t); o.stop(t + dur + .05); }
+}
+const CUES = { begin: [[523, 0, .9], [784, .16, 1.1]], count: [[880, 0, .22]], end: [[1047, 0, .7], [784, .18, .7], [523, .36, 1.3]] };
+function chime(cue) { if (Store.prefs.sound && ac) try { CUES[cue].forEach(([f, at, dur]) => tone(f, at, dur, .55)); } catch {} }
 function say(text) { if (!Store.prefs.voice || !window.speechSynthesis) return; try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.rate = .95; speechSynthesis.speak(u); } catch {} }
 async function stayAwake() { try { if (P && !document.hidden && (!wake || wake.released)) { wake = await navigator.wakeLock.request('screen'); if (!P) wake.release(); } } catch {} }
 
@@ -136,10 +146,10 @@ function start(r) {
   P = { r, steps: steps(r), i: 0, sec: 0, holds: 0, paused: false };
   document.body.className = 'playing';
   app.innerHTML = `<section class="player field ${tint(P.steps[0].id)}"><div class="pbar">${ico('x', 'End routine', 'quit')}<div class="segs">${P.steps.map(() => '<i><b></b></i>').join('')}</div></div>
-    <div class="ptxt"><div class="side"></div><h1 tabindex="-1" aria-live="polite"></h1><p class="how"></p></div><div class="stage"><svg class="fig" viewBox="0 0 220 200" preserveAspectRatio="xMidYMax meet" aria-hidden="true"></svg></div>
+    <div class="ptxt"><div class="side"></div><h1 tabindex="-1" aria-live="polite"></h1><p class="how"></p><p class="feel"></p></div><div class="stage"><canvas class="fig" aria-hidden="true"></canvas><span class="hint">Drag to turn</span></div>
     <div class="ctrl"><div class="num" role="timer"></div><div class="lbl"></div><div class="btns">${ico('prev', 'Previous stretch', 'prev')}<button class="ico main" data-a="pause"></button>${ico('next', 'Next stretch', 'next')}</div></div></section>`;
-  P.ui = Object.fromEntries(['player', 'side', 'how', 'num', 'lbl', 'main'].map(k => [k, app.querySelector('.' + k)]));
-  P.ui.h1 = app.querySelector('h1'); P.ui.svg = app.querySelector('.stage svg'); P.ui.segs = [...app.querySelectorAll('.segs b')];
+  P.ui = Object.fromEntries(['player', 'side', 'how', 'feel', 'num', 'lbl', 'main', 'hint'].map(k => [k, app.querySelector('.' + k)]));
+  P.ui.h1 = app.querySelector('h1'); P.fig = new Figure.Mover(app.querySelector('.stage canvas'), { still: still.matches }); P.ui.segs = [...app.querySelectorAll('.segs b')];
   scrollTo(0, 0); P.ui.h1.focus({ preventScroll: true });
   setStep(0); stayAwake();
   P.timer = setInterval(tick, 100); requestAnimationFrame(animate);
@@ -147,10 +157,10 @@ function start(r) {
 function setStep(i) {
   P.i = i; const s = P.steps[i], d = STRETCHES[s.id];
   P.phase = 'prep'; P.left = P.span = Store.prefs.gap * 1000; P.last = performance.now();
-  P.from = P.now || solve(d.pose, s.flip); P.to = solve(d.pose, s.flip); P.alt = d.alt && solve(d.alt, s.flip); P.moved = performance.now();
+  P.fig.set(s.id, s.flip); P.beep = 4;
   P.ui.player.className = 'player field ' + tint(s.id);
   P.ui.side.textContent = s.side ? (s.side === 1 ? 'First side' : 'Other side') : '';
-  P.ui.h1.textContent = d.name; P.ui.how.textContent = d.how;
+  P.ui.h1.textContent = d.name; P.ui.how.textContent = d.how; P.ui.feel.innerHTML = feelLine(d);
   P.ui.segs.forEach((b, k) => { b.style.width = k < i ? '100%' : '0'; });
   say(s.side === 2 ? 'Switch sides' : d.name + (s.side ? ', first side' : ''));
   paintTimer();
@@ -171,30 +181,27 @@ function tick() {
   const now = performance.now(), dt = Math.min(now - P.last, P.left); P.last = now;
   P.left -= dt; if (P.phase === 'hold') P.sec += dt / 1000;
   if (P.left <= 0) {
-    if (P.phase === 'prep') { P.phase = 'hold'; P.left = P.span = P.steps[P.i].sec * 1000; chime([523, 784]); }
-    else { P.holds++; chime([784, 523]); return P.i + 1 < P.steps.length ? setStep(P.i + 1) : finish(); }
+    if (P.phase === 'prep') { P.phase = 'hold'; P.left = P.span = P.steps[P.i].sec * 1000; chime('begin'); }
+    else { P.holds++; chime('end'); return P.i + 1 < P.steps.length ? setStep(P.i + 1) : finish(); }
   }
+  // Three beeps count down the last seconds of the hold.
+  if (P.phase === 'hold') { const n = Math.ceil(P.left / 1000); if (n > 0 && n < P.beep) { P.beep = n; chime('count'); } }
   paintTimer();
 }
-const ease = t => t < .5 ? 4 * t * t * t : 1 - (2 - 2 * t) ** 3 / 2;
 function animate(now) {
   if (!P) return;
-  const t = still.matches ? 1 : Math.min(1, Math.max(0, now - P.moved) / 1100), breath = still.matches ? 0 : Math.sin(now / 1400);
-  let goal = P.to;
-  if (P.alt) goal = mix(P.to, P.alt, still.matches ? 0 : (1 - Math.cos(Math.max(0, now - P.moved - 1100) / 1500)) / 2 * (now - P.moved > 1100 ? 1 : 0));
-  P.now = t < 1 ? mix(P.from, goal, ease(t)) : goal;
-  if (!P.paused || t < 1) P.ui.svg.innerHTML = paint(P.now, breath * .7);
+  P.fig.frame(now, !P.paused); if (P.fig.dragged) P.ui.hint.hidden = true;
   requestAnimationFrame(animate);
 }
 function pause(on) { if (!P || P.paused === on) return; P.paused = on; P.last = performance.now(); paintTimer(); if (on) { try { speechSynthesis.cancel(); } catch {} } else { unlock(); stayAwake(); } }
-function stop() { clearInterval(P.timer); try { speechSynthesis.cancel(); } catch {} const p = P; P = null; wake?.release?.().catch(() => {}); wake = null; return p; }
+function stop() { clearInterval(P.timer); try { speechSynthesis.cancel(); } catch {} const p = P; P = null; wake?.release?.().catch(() => {}); wake = null; setTimeout(() => { if (!P) silence(); }, 2500); return p; }
 function record(p) { const t = Date.now(); return Store.put({ id: 's-' + t, k: 's', day: dayKey(), t, name: p.r.name, sec: Math.round(p.sec), n: p.holds }); }
 function finish() {
   const p = stop(); if (p.sec < 1) return render(true);
   const ok = record(p), { cur } = streaks();
   P = null; document.body.className = 'playing';
-  app.innerHTML = `<section class="player field butter" style="grid-template-rows:auto minmax(0,1fr) auto"><div class="ptxt" style="padding-top:32px"><h1 tabindex="-1">Nicely done</h1><p>${mins(p.sec)} of stretching, ${plural(p.holds, 'hold')}.</p>${ok ? '' : '<p>This browser is blocking storage, so the session may not be saved.</p>'}</div><div class="stage"><svg class="fig" viewBox="0 0 220 200" preserveAspectRatio="xMidYMax meet" aria-hidden="true">${paint(solve(STRETCHES.reach.pose))}</svg></div><div class="ctrl"><div class="num">${cur}</div><div class="lbl">day streak</div><div class="row" style="justify-content:center;margin-top:14px"><button class="btn" data-a="done">Done</button><button class="btn alt" data-a="again">Go again</button></div></div></section>`;
-  view.last = p.r; app.querySelector('h1').focus({ preventScroll: true }); setTimeout(() => say('Nicely done'), 700);
+  app.innerHTML = `<section class="player field butter" style="grid-template-rows:auto minmax(0,1fr) auto"><div class="ptxt" style="padding-top:32px"><h1 tabindex="-1">Nicely done</h1><p>${mins(p.sec)} of stretching, ${plural(p.holds, 'hold')}.</p>${ok ? '' : '<p>This browser is blocking storage, so the session may not be saved.</p>'}</div><div class="stage">${figure('reach')}</div><div class="ctrl"><div class="num">${cur}</div><div class="lbl">day streak</div><div class="row" style="justify-content:center;margin-top:14px"><button class="btn" data-a="done">Done</button><button class="btn alt" data-a="again">Go again</button></div></div></section>`;
+  Figure.paintAll(app); view.last = p.r; app.querySelector('h1').focus({ preventScroll: true }); setTimeout(() => say('Nicely done'), 700);
 }
 
 const ACT = {
@@ -204,8 +211,11 @@ const ACT = {
   area(v) { view.area = v; render(); }, month(v) { view.month += +v; render(); },
   info(v) {
     const s = STRETCHES[v];
-    dialog(`<div class="pic field ${tint(v)}">${figure(v)}</div><div class="in"><h2>${s.name}</h2><p>${s.how}</p><p><b>Make it easier:</b> ${s.easy}</p><p class="soft">${s.area}${s.both ? ', done on each side' : ''}</p><div class="row">${draft ? `<button class="btn dark-ok" data-a="add" data-v="${v}">Add to routine</button>` : `<button class="btn dark-ok" data-a="single" data-v="${v}">Try it now</button>`}<button class="btn alt" data-a="close">Close</button></div></div>`);
+    dialog(`<div class="pic field ${tint(v)}"><canvas class="fig" aria-hidden="true"></canvas><span class="hint">Drag to turn</span></div><div class="in"><h2>${s.name}</h2>${s.feel ? `<p class="feel">${feelLine(s)}</p>` : ''}<p>${s.how}</p><p><b>Make it easier:</b> ${s.easy}</p><p class="soft">${s.area}${s.both ? ', done on each side' : ''}</p><div class="row">${draft ? `<button class="btn dark-ok" data-a="add" data-v="${v}">Add to routine</button>` : `<button class="btn dark-ok" data-a="single" data-v="${v}">Try it now</button>`}<button class="btn alt" data-a="close">Close</button></div></div>`);
+    const cv = dlg.querySelector('canvas'), fig = new Figure.Mover(cv, { loop: true, still: still.matches });
+    fig.set(v); requestAnimationFrame(function go(now) { if (!cv.isConnected || !dlg.open) return; fig.frame(now); requestAnimationFrame(go); });
   },
+  test() { unlock(); chime('count'); setTimeout(() => chime('count'), 1000); setTimeout(() => chime('end'), 2000); toast('Playing two beeps and a chime'); },
   close() { dlg.close(); },
   single(v) { dlg.close(); start({ id: '', name: STRETCHES[v].name, items: [{ id: v, s: 0 }] }); },
   new() { draft = { id: '', name: '', items: [] }; view.area = 'All'; keepDraft(); show('builder'); },
@@ -238,17 +248,20 @@ document.addEventListener('input', e => { if (e.target.id === 'rname' && draft) 
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.i !== undefined && draft) { draft.items[t.dataset.i].s = +t.value; keepDraft(); render(); }
-  else if (['hold', 'gap', 'sound', 'voice'].includes(t.id)) Store.put({ ...Store.prefs, [t.id]: t.type === 'checkbox' ? t.checked : +t.value });
+  else if (['hold', 'gap', 'sound', 'loud', 'voice'].includes(t.id)) Store.put({ ...Store.prefs, [t.id]: t.type === 'checkbox' ? t.checked : +t.value });
 });
 document.addEventListener('keydown', e => { if (!P || dlg.open || e.target.closest('button')) return; const k = { ' ': 'pause', ArrowRight: 'next', ArrowLeft: 'prev' }[e.key]; if (k) { e.preventDefault(); ACT[k](); } });
 dlg.addEventListener('close', () => { if (P && P.paused && !dlg.open) paintTimer(); });
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 // Switching apps or locking the phone pauses the routine, so no time is lost or miscounted.
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); else { stayAwake(); if (!P && !draft && !dlg.open && !document.body.classList.contains('playing')) render(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(true); silence(); } else { stayAwake(); navigator.serviceWorker?.getRegistration?.().then(r => r?.update()).catch(() => {}); if (!P && !draft && !dlg.open && !document.body.classList.contains('playing')) render(); } });
 
 Store.onchange = () => { if (!P && !draft && !document.body.classList.contains('playing') && !/SELECT|INPUT|TEXTAREA/.test(document.activeElement?.tagName)) render(); };
 Store.load();
 try { const d = JSON.parse(localStorage.getItem(KEY + '.draft')); if (d && Array.isArray(d.items)) { d.items = d.items.filter(x => Object.hasOwn(STRETCHES, x.id)); draft = d; view.page = ['builder']; } } catch {}
 render(); Store.connect();
+let sized; addEventListener('resize', () => { clearTimeout(sized); sized = setTimeout(() => Figure.paintAll(), 150); });
 if (window.top === window && 'serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') navigator.serviceWorker?.register('sw.js').catch(() => {});
+// When an update arrives, load it straight away unless a routine or draft is open.
+if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (!P && !draft && !dlg.open) location.reload(); });
 }
